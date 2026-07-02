@@ -40,6 +40,6 @@ def test_parse_kv_bad() -> None:
 
 def test_resource_id_for_voice() -> None:
     assert resource_id_for_voice("zh_female_vv_uranus_bigtts") == "seed-tts-2.0"
-    assert resource_id_for_voice("S_14TMJlS62") == "seed-icl-2.0"
+    assert resource_id_for_voice("S_gReUP2I72") == "seed-icl-2.0"
     assert resource_id_for_voice("ICL_uranus_zh_male_ruyajunzi_tob") == "seed-icl-2.0"
     assert resource_id_for_voice("saturn_zh_female_keainvsheng_tob") == "seed-icl-2.0"

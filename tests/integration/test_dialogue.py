@@ -72,7 +72,7 @@ def test_dialogue_concats_in_order(
             "--voice",
             "旁白=zh_male_x_uranus_bigtts",
             "--voice",
-            "小美=S_14TMJlS62",
+            "小美=S_gReUP2I72",
             "--voice",
             "阿强=zh_male_z_uranus_bigtts",
         ]

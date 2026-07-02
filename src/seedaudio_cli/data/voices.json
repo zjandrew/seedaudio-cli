@@ -35,6 +35,6 @@
     {"id": "ja_female_bv522_uranus_bigtts", "name": "Hana", "gender": "female", "language": "ja", "resource_id": "seed-tts-2.0", "tags": ["日语", "通用", "教学"]},
     {"id": "ko_male_bv545_uranus_bigtts", "name": "Jay", "gender": "male", "language": "ko", "resource_id": "seed-tts-2.0", "tags": ["韩语", "通用"]},
     {"id": "es_male_dani_uranus_bigtts", "name": "Dani", "gender": "male", "language": "es", "resource_id": "seed-tts-2.0", "tags": ["西班牙语", "有声阅读"]},
-    {"id": "S_14TMJlS62", "name": "我的音色(本人复刻)", "gender": "", "language": "zh", "resource_id": "seed-icl-2.0", "tags": ["复刻", "本人声音", "owner:carzonsxian"]}
+    {"id": "S_gReUP2I72", "name": "我的音色(本人复刻)", "gender": "", "language": "zh", "resource_id": "seed-icl-2.0", "tags": ["复刻", "本人声音", "owner:carzonsxian"]}
   ]
 }

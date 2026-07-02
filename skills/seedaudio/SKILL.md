@@ -94,9 +94,9 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice vv --out a.mp3
 - 音色由 `--voice <speaker_id>` 指定(可在 profile 里设 `default_voice` 省略)。**`resource_id` 会按音色自动推断**:`S_*`/`ICL_*`/`saturn_*`(复刻音色)→ `seed-icl-2.0`,其余官方音色 → `seed-tts-2.0`。`synthesize`/`dialogue` 都自动处理,**不用手动加 `--resource-id`**;只有遇到推断不了的特殊 resource(如新资源类型)才用 `--resource-id` 显式覆盖。
 - `seedaudio-cli voices` 内置的是**精选子集**(可能过时),**权威清单在[控制台音色库](https://console.volcengine.com/speech/new/voices)**——给用户用音色前,不确定就让用户去控制台确认 id。
 - 选音色优先级:用户指定 > profile `default_voice` > 按场景从 voices 里挑(见 `references/voices-and-style.md` 的场景对照)。
-- **用"我的声音/本人音色"复刻合成**:直接用 `S_14TMJlS62`(本仓 owner 的复刻音色),resource_id 自动走 `seed-icl-2.0`;要用指令/标签再加 `-m seed-tts-2.0-expressive`:
+- **用"我的声音/本人音色"复刻合成**:直接用 `S_gReUP2I72`(本仓 owner 的复刻音色),resource_id 自动走 `seed-icl-2.0`;要用指令/标签再加 `-m seed-tts-2.0-expressive`:
   ```bash
-  seedaudio-cli synthesize -p "用我的声音念这句" --voice S_14TMJlS62 --out mine.mp3
+  seedaudio-cli synthesize -p "用我的声音念这句" --voice S_gReUP2I72 --out mine.mp3
   ```
 
 ## 1.5 参数选型(CLI flag)
