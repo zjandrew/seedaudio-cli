@@ -38,6 +38,35 @@ def fake_tts(monkeypatch: pytest.MonkeyPatch) -> FakeStream:
     return fake
 
 
+@dataclass
+class FakeCreatePost:
+    """Stand-in for create._post_create. Returns a canned JSON response."""
+
+    audio: bytes = DEFAULT_AUDIO
+    response_extra: dict[str, Any] = field(default_factory=dict)  # pyright: ignore[reportUnknownVariableType]
+    calls: list[dict[str, Any]] = field(default_factory=list)  # pyright: ignore[reportUnknownVariableType]
+
+    def __call__(
+        self, *, url: str, headers: dict[str, str], body: dict[str, Any], timeout: float
+    ) -> dict[str, Any]:
+        self.calls.append({"url": url, "headers": headers, "body": body, "timeout": timeout})
+        return {
+            "code": 0,
+            "audio": base64.b64encode(self.audio).decode("ascii"),
+            "original_duration": 3.2,
+            "duration": 3.2,
+            "url": "https://fake/a.mp3",
+            **self.response_extra,
+        }
+
+
+@pytest.fixture
+def fake_create(monkeypatch: pytest.MonkeyPatch) -> FakeCreatePost:
+    fake = FakeCreatePost()
+    monkeypatch.setattr("seedaudio_cli.core.create._post_create", fake)
+    return fake
+
+
 @pytest.fixture
 def tmp_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     cfg_path = tmp_path / "config.json"

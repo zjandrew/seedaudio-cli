@@ -83,11 +83,13 @@ def _register_commands() -> None:
     # Commands are imported here (and registered via their own decorators) to
     # keep import side effects out of plain module load.
     from seedaudio_cli.commands import config as _config
+    from seedaudio_cli.commands import create as _create
     from seedaudio_cli.commands import dialogue as _dialogue
     from seedaudio_cli.commands import synthesize as _synthesize
     from seedaudio_cli.commands import voices as _voices
 
     root.add_command(_synthesize.synthesize)
+    root.add_command(_create.create)
     root.add_command(_dialogue.dialogue)
     root.add_command(_voices.voices)
     root.add_command(_config.config)

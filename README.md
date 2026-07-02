@@ -90,6 +90,12 @@ seedaudio-cli dialogue --script play.txt \
   --voice 小美=zh_female_wenrouxiaoya_uranus_bigtts \
   --instruct 小美="用温柔的语气说" --out play.mp3
 
+# Creative generation (seed-audio-1.0, <=120s): sound effects / reference audio or image.
+# Needs the seed-audio-1.0 capability enabled in the console (separate from TTS).
+seedaudio-cli create -p "下雨环境音,远处偶尔闷雷,舒缓" --out rain.mp3
+seedaudio-cli create -p "用 @音频1 的音色温柔地说:晚安" --ref audio:./sample.wav --out g.mp3
+seedaudio-cli create -p "给这个角色配一句台词" --ref image:./char.png --out line.mp3
+
 # Word-level timestamps alongside the audio
 seedaudio-cli synthesize -p "字幕对齐示例" --voice zh_female_vv_uranus_bigtts \
   --subtitle --out clip.mp3   # writes clip.mp3 + clip.mp3.words.json

@@ -89,6 +89,8 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice vv --out a.mp3
 
 > ⚠️ **全局 flag 必须放在子命令前**:`--dry-run` / `--jq` / `--format` / `--profile` / `--api-key` / `--endpoint` / `--resource-id` 属于根命令。写 `seedaudio-cli --dry-run synthesize ...`,不是 `synthesize ... --dry-run`。
 
+> 另两个命令:**`dialogue`** 多角色对话配音(§3.2)、**`create`** 创作型生成(音效/参考音色/图生音,≤120s,§1.13)。
+
 ## 1.4 音色选型(`--voice` / `resource_id`)
 
 - 音色由 `--voice <speaker_id>` 指定(可在 profile 里设 `default_voice` 省略)。**`resource_id` 会按音色自动推断**:`S_*`/`ICL_*`/`saturn_*`(复刻音色)→ `seed-icl-2.0`,其余官方音色 → `seed-tts-2.0`。`synthesize`/`dialogue` 都自动处理,**不用手动加 `--resource-id`**;只有遇到推断不了的特殊 resource(如新资源类型)才用 `--resource-id` 显式覆盖。
@@ -146,7 +148,7 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice vv --out a.mp3
 
 - `CONFIG_MISSING` / `INVALID_INPUT`(exit 2)→ 引导 `config init` 或修参数(看 message,含用了哪个 flag/约束)。
 - `IO_ERROR`(exit 3)→ 检查 `--out` 路径可写;父目录不存在时用结尾带 `/` 的目录形式触发自动创建。
-- `API_ERROR`(exit 4)→ 看 `details`:HTTP 401/403 多半 key/resource_id 不对或没开通;400 看 message(常见:文本超长、speaker id 不存在、该音色不支持某参数);429 退避重试。
+- `API_ERROR`(exit 4)→ 看 `details`:HTTP 401/403 多半 key/resource_id 不对或没开通(`create` 的 `resource not granted` / `volc.service_type.10074` = 没开通 seed-audio-1.0,去控制台开通即可,key 不换);400 看 message(常见:文本超长、speaker id 不存在、该音色不支持某参数);429 退避重试。
 - `NETWORK_ERROR`(exit 5)→ 重试;多次失败核对 `config show` 的 endpoint。
 - `INTERNAL`(exit 10)→ bug,带 `--verbose` 跑一次拿 stacktrace,报 issue。
 
@@ -167,6 +169,37 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice vv --out a.mp3
 - 计费看 `usage.text_words`(含标点);`context_texts` 指令文本不计费。
 - 音频文件务必传 `--out` 显式路径,别在任意目录默认落盘。
 - 脚本场景首选默认 `--format json` + 全局 `--jq '.audio_path'`,稳定可解析。
+
+## 1.13 创作型生成 `create`(音效 / 参考音色 / 图生音,≤120s)
+
+`synthesize`/`dialogue` 是**确定性 TTS**(念稿,任意长度)。当用户要的是**创作型**——生成音效、用一段样本/图片的音色或形象去生成、自然语言描述声音——走 `create`(底层 `seed-audio-1.0`,**非流式**,单次返回整段)。
+
+**三种模式(按 `--ref` 自动判别)**:
+
+```bash
+# ① 纯文本 → 音效(无参考)
+seedaudio-cli create -p "下雨环境音,雨点持续,远处偶尔闷雷,氛围舒缓" --out rain.mp3
+
+# ② 参考音频/音色 + 描述 → 用该音色或语气生成("轻量"音色参考)
+seedaudio-cli create -p "用 @音频1 的音色,温柔地说:晚安,好梦" --ref audio:./sample.wav --out g.mp3
+seedaudio-cli create -p "参考 @音频1 的音色激昂播报……" --ref voice:zh_male_xuanyijieshuo_uranus_bigtts --out n.mp3
+
+# ③ 参考图片 → 按形象配音(图与音频不可混用)
+seedaudio-cli create -p "给这个角色配一句:我终于找到你了" --ref image:./character.png --out line.mp3
+```
+
+**`--ref kind:value` 规则**(可重复,顺序对应 prompt 里的 `@音频1/2/3`):
+- `audio:PATH_OR_URL`——本地自动 base64,`http(s)` 直接传 URL;`voice:ID`——用音色库/复刻音色 id 当参考。
+- `image:PATH_OR_URL`——**仅 1 张,且不能和 audio/voice 混用**;音频参考最多 3 条。
+- 在 prompt 里用 `@音频N` 点名第 N 个参考(按 `--ref` 出现顺序)。
+
+**限制 / 预期**:
+- **输出 ≤120s**,`text_prompt` ≤2048 字符;参考音频每条 ≤30s/10MB(wav/mp3/pcm/ogg_opus),参考图 ≤10MB(jpeg/png/webp)。
+- envelope 给 `original_duration`(计费时长)、`url`(2h 临时地址)、`audio_path`。
+- **需要先在控制台开通"音频生成大模型 seed-audio-1.0"**;没开通会返回 `API_ERROR` + `details.body` 含 `resource not granted`(`volc.service_type.10074`)——引导用户去[控制台](https://console.volcengine.com/speech/new)开通,key 不用换。
+- 音调字段是 `pitch_rate`(`--pitch`);`create` **不发** `X-Api-Resource-Id`(model 在 body 里)。
+
+**怎么选命令**:念稿/有声书/播报 → `synthesize`;多角色对话 → `dialogue`;音效 / 用样本或图片创作 / 短创意音频(≤120s) → `create`。
 
 ---
 
@@ -273,6 +306,15 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice vv --out a.mp3
 
 完整音色场景对照、指令库、规范化清单在 `references/voices-and-style.md`。
 
+## 2.10 写 `create` 的 prompt(创作型:音效 / 参考 / 图生音)
+
+`create` 的 `text_prompt` 是**创作指令**,不只是要念的字。按模式写:
+
+- **音效/环境音**:描述**声源 + 环境 + 强度/节奏 + 时长感**,如"清晨树林,鸟鸣清脆此起彼伏,微风拂过树叶沙沙,整体轻柔舒缓"。可借用 Part 2.8 的标记(`<>`音效、`（）`氛围)。
+- **参考音色**:`参考 @音频N 的音色,<情绪/语气>地说:{台词}`;还原不佳时补音色描述(如"低厚温润的中年男声")。`@音频N` 必须和 `--ref` 顺序对上。
+- **图生音**:`text_prompt` 主要放**要念的文本**,音色/形象交给参考图;可补一句风格("贴合画面里少年的清亮声线")。
+- 限制:≤120s 输出、≤2048 字符;数字/符号仍按 Part 2.3 规范化成读法。
+
 ---
 
 # Part 3 — 端到端 workflow
@@ -342,7 +384,7 @@ seedaudio-cli dialogue --script play.txt \
 1. **音色/角色**:男声/女声、风格(沉稳/温柔/活泼/播报),或具体 speaker id。不确定就 `voices` 列几个给用户挑。
 2. **语气情感**:平述 / 开心 / 安抚 / 播报 / 悬念…(→ `--instruct`)。
 3. **格式**:mp3(通用)还是 wav(要二次处理/拼接);采样率。
-4. **长度/形态**:短句或普通长文都用 `synthesize`(一次出整段);多角色对话走 `dialogue`(3.2)。
+4. **长度/形态**:短句或普通长文都用 `synthesize`(一次出整段);多角色对话走 `dialogue`(3.2);音效 / 参考样本或图片创作 / 短创意音频(≤120s)走 `create`(§1.13,需先开通 seed-audio-1.0)。
 
 ### Step 3 — 规范化文本
 按 Part 2.3 把数字/符号/缩写展开,按 2.4 补停顿标点,必要时换同音字,并准备"优化问题"披露改动。

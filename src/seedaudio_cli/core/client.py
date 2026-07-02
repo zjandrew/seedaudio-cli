@@ -8,6 +8,9 @@ from seedaudio_cli.framework.errors import CliError
 
 # HTTP Chunked unidirectional streaming TTS (Doubao speech synthesis large model 2.0).
 TTS_PATH = "/api/v3/tts/unidirectional"
+# Non-streaming creative audio generation (seed-audio-1.0): prompt + reference
+# audio/image → audio. Single JSON response. Does NOT use X-Api-Resource-Id.
+CREATE_PATH = "/api/v3/tts/create"
 
 # X-Api-Resource-Id values: route the request to a model family.
 RESOURCE_IDS = {
