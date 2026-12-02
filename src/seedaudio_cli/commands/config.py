@@ -8,6 +8,7 @@ import click
 
 from seedaudio_cli.__main__ import emit
 from seedaudio_cli.core.config import (
+    DEFAULT_ARK_ENDPOINT,
     DEFAULT_ENDPOINT,
     Profile,
     load,
@@ -17,10 +18,25 @@ from seedaudio_cli.core.config import (
 from seedaudio_cli.framework.envelope import Success
 from seedaudio_cli.framework.errors import CliError
 
-VALID_SET_KEYS = {"api_key", "endpoint", "resource_id", "default_voice", "default_model"}
-# unset → these fields reset to their default; others (incl. resource_id) reset to None (auto).
+VALID_SET_KEYS = {
+    "api_key",
+    "endpoint",
+    "ark_api_key",
+    "ark_endpoint",
+    "default_voice",
+    "default_model",
+}
+# Secrets: `config set KEY` without a value prompts with hidden input (keeps the
+# key out of shell history).
+SECRET_KEYS = {"api_key", "ark_api_key"}
+# unset → these fields reset to their default; others reset to None.
 _UNSET_DEFAULTS: dict[str, str | None] = {
     "endpoint": DEFAULT_ENDPOINT,
+    "ark_endpoint": DEFAULT_ARK_ENDPOINT,
+}
+_KEY_PROMPTS = {
+    "api_key": "Seed TTS 3.0 X-Api-Key (Doubao speech console)",
+    "ark_api_key": "Ark API key (Seed Audio 1.5, used by `create`)",
 }
 
 
@@ -34,7 +50,8 @@ def _profile_dict(name: str, p: Profile) -> dict[str, Any]:
         "name": name,
         "api_key": mask_api_key(p.api_key),
         "endpoint": p.endpoint,
-        "resource_id": p.resource_id,
+        "ark_api_key": mask_api_key(p.ark_api_key),
+        "ark_endpoint": p.ark_endpoint,
         "default_voice": p.default_voice,
         "default_model": p.default_model,
     }
@@ -80,11 +97,18 @@ def config_use(ctx: click.Context, name: str) -> None:
 
 @config.command("set")
 @click.argument("key")
-@click.argument("value")
+@click.argument("value", required=False)
 @click.pass_context
-def config_set(ctx: click.Context, key: str, value: str) -> None:
+def config_set(ctx: click.Context, key: str, value: str | None) -> None:
+    """Set KEY to VALUE. For api_key / ark_api_key, omit VALUE to type it hidden."""
     if key not in VALID_SET_KEYS:
         raise CliError("INVALID_INPUT", f"unknown key {key!r}; valid: {sorted(VALID_SET_KEYS)}")
+    if value is None:
+        if key not in SECRET_KEYS:
+            raise CliError("INVALID_INPUT", f"missing VALUE for {key!r}")
+        value = click.prompt(_KEY_PROMPTS[key], hide_input=True, err=True)
+    if not value:
+        raise CliError("INVALID_INPUT", f"empty value for {key!r}; use `config unset {key}`")
     path = _config_path()
     cfg = load(path)
     p = cfg.profiles[cfg.active]
@@ -116,7 +140,7 @@ def config_add(ctx: click.Context, name: str, yes: bool) -> None:
     cfg = load(path)
     if name in cfg.profiles and not yes:
         raise CliError("INVALID_INPUT", f"profile {name!r} already exists; pass --yes to overwrite")
-    cfg.profiles[name] = _prompt_profile()
+    cfg.profiles[name] = _prompt_profile(existing=None)
     save(cfg, path)
     emit(ctx, Success(data=_profile_dict(name, cfg.profiles[name])))
 
@@ -132,30 +156,41 @@ def config_init(ctx: click.Context, yes: bool) -> None:
         raise CliError(
             "INVALID_INPUT", "default profile already has api_key; pass --yes to overwrite"
         )
-    cfg.profiles["default"] = _prompt_profile(require_key=True)
+    cfg.profiles["default"] = _prompt_profile(existing=existing, require_key=True)
     cfg.active = "default"
     save(cfg, path)
     emit(ctx, Success(data=_profile_dict("default", cfg.profiles["default"])))
 
 
-def _prompt_profile(*, require_key: bool = False) -> Profile:
+def _prompt_secret(label: str, current: str | None, *, required: bool) -> str | None:
+    suffix = " (blank = keep current)" if current else (" (blank = skip)" if not required else "")
+    while True:
+        value: str = click.prompt(
+            label + suffix, hide_input=True, default="", show_default=False, err=True
+        )
+        if value:
+            return value
+        if current or not required:
+            return current
+        click.echo("a value is required", err=True)
+
+
+def _prompt_profile(*, existing: Profile | None, require_key: bool = False) -> Profile:
     # Prompts go to stderr so stdout stays a clean envelope (scripts parse stdout).
-    api_key = click.prompt(
-        "X-Api-Key",
-        hide_input=True,
-        default=None if require_key else "",
-        show_default=False,
+    base = existing or Profile()
+    api_key = _prompt_secret(_KEY_PROMPTS["api_key"], base.api_key, required=require_key)
+    ark_api_key = _prompt_secret(_KEY_PROMPTS["ark_api_key"], base.ark_api_key, required=False)
+    voice = click.prompt(
+        "Default voice (blank = none)",
+        default=base.default_voice or "",
+        show_default=bool(base.default_voice),
         err=True,
     )
-    endpoint = click.prompt("Endpoint", default=DEFAULT_ENDPOINT, show_default=True, err=True)
-    # resource_id defaults to auto (inferred per voice); only pin it if the user types one.
-    resource_id = click.prompt(
-        "Resource id (blank = auto by voice)", default="", show_default=False, err=True
-    )
-    voice = click.prompt("Default voice (speaker id)", default="", show_default=False, err=True)
     return Profile(
-        api_key=api_key or None,
-        endpoint=endpoint,
-        resource_id=resource_id or None,
+        api_key=api_key,
+        endpoint=base.endpoint,
+        ark_api_key=ark_api_key,
+        ark_endpoint=base.ark_endpoint,
         default_voice=voice or None,
+        default_model=base.default_model,
     )

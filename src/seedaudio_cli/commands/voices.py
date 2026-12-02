@@ -18,17 +18,30 @@ def _load_catalog() -> dict[str, Any]:
     return json.loads(raw)
 
 
+def _language_matches(voice_lang: str, wanted: str) -> bool:
+    """`en` matches en and en-GB; `zh` matches zh and zh-CN-x-* dialects."""
+    v, w = voice_lang.lower(), wanted.lower()
+    return v == w or v.startswith(w + "-")
+
+
 @click.command("voices")
-@click.option("--language", default=None, help="filter by language, e.g. zh / en")
-@click.option("--search", default=None, help="substring match on id / name / tags")
+@click.option(
+    "--language", default=None, help="filter by language/accent, e.g. zh / en / en-GB / yue"
+)
+@click.option("--gender", type=click.Choice(["female", "male"]), default=None)
+@click.option("--search", default=None, help="substring match on id / name / accent / tags")
 @click.pass_context
-def voices(ctx: click.Context, language: str | None, search: str | None) -> None:
-    """List a curated subset of known voice ids (verify the full list in the console)."""
+def voices(
+    ctx: click.Context, language: str | None, gender: str | None, search: str | None
+) -> None:
+    """List Seed TTS 3.0 voice ids (transcribed from the official list)."""
     catalog = _load_catalog()
     items: list[dict[str, Any]] = list(catalog.get("voices", []))
 
     if language:
-        items = [v for v in items if v.get("language") == language]
+        items = [v for v in items if _language_matches(v.get("language", ""), language)]
+    if gender:
+        items = [v for v in items if v.get("gender") == gender]
     if search:
         needle = search.lower()
         items = [
@@ -36,6 +49,7 @@ def voices(ctx: click.Context, language: str | None, search: str | None) -> None
             for v in items
             if needle in v.get("id", "").lower()
             or needle in v.get("name", "").lower()
+            or needle in v.get("accent", "").lower()
             or any(needle in t.lower() for t in v.get("tags", []))
         ]
 

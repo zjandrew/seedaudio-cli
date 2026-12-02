@@ -2,63 +2,94 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from urllib.parse import quote
 
-from seedaudio_cli.core.config import DEFAULT_ENDPOINT, DEFAULT_RESOURCE_ID
+from seedaudio_cli.core.config import DEFAULT_ARK_ENDPOINT, DEFAULT_ENDPOINT
 from seedaudio_cli.framework.errors import CliError
 
-# HTTP Chunked unidirectional streaming TTS (Doubao speech synthesis large model 2.0).
-TTS_PATH = "/api/v3/tts/unidirectional"
-# Non-streaming creative audio generation (seed-audio-1.0): prompt + reference
-# audio/image → audio. Single JSON response. Does NOT use X-Api-Resource-Id.
-CREATE_PATH = "/api/v3/tts/create"
+# Seed TTS 3.0 unidirectional streaming (HTTP POST, JSONL response). The voice
+# id is a path segment; there is no resource id any more.
+TTS_STREAM_PATH = "/api/v3/text-to-speech/{voice}/streaming"
+# Seed Audio 1.5 on Volcengine Ark: synchronous content generation.
+ARK_GENERATIONS_PATH = "/api/v3/contents/generations"
 
-# X-Api-Resource-Id values: route the request to a model family.
-RESOURCE_IDS = {
-    "seed-tts-2.0",  # official 2.0 voices
-    "seed-icl-2.0",  # cloned voices (speaker ids starting with S_)
-}
-
-# Optional req_params.model values (used mainly with cloned voices).
-MODEL_CHOICES = {"seed-tts-2.0-standard", "seed-tts-2.0-expressive"}
-
-# Cloned (ICL) voice ids carry these prefixes and must route through seed-icl-2.0.
-CLONED_VOICE_PREFIXES = ("S_", "ICL_", "saturn_")
+TTS_KEY_CONSOLE = "https://console.volcengine.com/speech/new/setting/apikeys"
+ARK_KEY_CONSOLE = "https://ark.volcengine.com/region:cn-beijing/apikey"
 
 
-def resource_id_for_voice(voice_id: str) -> str:
-    """Infer the X-Api-Resource-Id from a voice id (cloned vs official)."""
-    if voice_id.startswith(CLONED_VOICE_PREFIXES):
-        return "seed-icl-2.0"
-    return "seed-tts-2.0"
+def tts_url(endpoint: str, voice: str) -> str:
+    return endpoint.rstrip("/") + TTS_STREAM_PATH.format(voice=quote(voice, safe=""))
+
+
+def ark_generations_url(endpoint: str) -> str:
+    return endpoint.rstrip("/") + ARK_GENERATIONS_PATH
 
 
 @dataclass(frozen=True)
 class Auth:
+    """Seed TTS 3.0 credentials (X-Api-Key)."""
+
     api_key: str
     endpoint: str
-    resource_id: str
+
+    def tts_url(self, voice: str) -> str:
+        return tts_url(self.endpoint, voice)
+
+
+@dataclass(frozen=True)
+class ArkAuth:
+    """Volcengine Ark credentials (Authorization: Bearer) for Seed Audio 1.5."""
+
+    api_key: str
+    endpoint: str
 
     @property
-    def tts_url(self) -> str:
-        return self.endpoint.rstrip("/") + TTS_PATH
+    def generations_url(self) -> str:
+        return ark_generations_url(self.endpoint)
+
+
+def resolve_endpoint(
+    *, cli: str | None, env: dict[str, str], profile: str | None, ark: bool = False
+) -> str:
+    env_name = "SEEDAUDIO_ARK_ENDPOINT" if ark else "SEEDAUDIO_ENDPOINT"
+    default = DEFAULT_ARK_ENDPOINT if ark else DEFAULT_ENDPOINT
+    return cli or env.get(env_name) or profile or default
 
 
 def resolve_auth(
     *,
     cli_api_key: str | None,
     cli_endpoint: str | None,
-    cli_resource_id: str | None,
     env: dict[str, str],
     profile_api_key: str | None,
     profile_endpoint: str | None,
-    profile_resource_id: str | None,
 ) -> Auth:
     api_key = cli_api_key or env.get("SEEDAUDIO_API_KEY") or profile_api_key
     if not api_key:
         raise CliError(
             "CONFIG_MISSING",
-            "no API key found. set SEEDAUDIO_API_KEY env or run: seedaudio-cli config init",
+            "no Seed TTS 3.0 API key. create one in the Doubao speech console "
+            f"({TTS_KEY_CONSOLE}) and run: seedaudio-cli config set api_key",
         )
-    endpoint = cli_endpoint or env.get("SEEDAUDIO_ENDPOINT") or profile_endpoint or DEFAULT_ENDPOINT
-    resource_id = cli_resource_id or profile_resource_id or DEFAULT_RESOURCE_ID
-    return Auth(api_key=api_key, endpoint=endpoint, resource_id=resource_id)
+    endpoint = resolve_endpoint(cli=cli_endpoint, env=env, profile=profile_endpoint)
+    return Auth(api_key=api_key, endpoint=endpoint)
+
+
+def resolve_ark_auth(
+    *,
+    cli_api_key: str | None,
+    cli_endpoint: str | None,
+    env: dict[str, str],
+    profile_api_key: str | None,
+    profile_endpoint: str | None,
+) -> ArkAuth:
+    api_key = cli_api_key or env.get("SEEDAUDIO_ARK_API_KEY") or profile_api_key
+    if not api_key:
+        raise CliError(
+            "CONFIG_MISSING",
+            "no Ark API key (create uses Seed Audio 1.5 on Volcengine Ark, which needs its own "
+            f"key, not the TTS key). create one at {ARK_KEY_CONSOLE} and run: "
+            "seedaudio-cli config set ark_api_key",
+        )
+    endpoint = resolve_endpoint(cli=cli_endpoint, env=env, profile=profile_endpoint, ark=True)
+    return ArkAuth(api_key=api_key, endpoint=endpoint)

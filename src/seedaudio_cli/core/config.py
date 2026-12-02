@@ -9,26 +9,61 @@ from typing import Any, cast
 
 from seedaudio_cli.framework.errors import CliError
 
-DEFAULT_ENDPOINT = "https://openspeech.bytedance.com"
-DEFAULT_RESOURCE_ID = "seed-tts-2.0"
+# Seed TTS 3.0 (Doubao speech) — X-Api-Key from the speech console.
+DEFAULT_ENDPOINT = "https://voice.cn-beijing.volces.com"
+# Seed Audio 1.5 (Volcengine Ark) — Bearer Ark API key, used by `create`.
+DEFAULT_ARK_ENDPOINT = "https://ark.cn-beijing.volces.com"
 DEFAULT_CONFIG_PATH = Path.home() / ".seedaudio-cli" / "config.json"
+CONFIG_VERSION = 2
+
+# Pre-2.0 configs pinned the openspeech host (TTS 2.0 / seed-audio-1.0), which
+# Seed TTS 3.0 doesn't serve. Treat it as "use the default".
+_LEGACY_ENDPOINTS = {"https://openspeech.bytedance.com"}
+# 2.0-only model names are meaningless as a 3.0 model_id; drop them on load.
+_LEGACY_MODEL_PREFIX = "seed-tts-2.0"
 
 
 @dataclass
 class Profile:
     api_key: str | None = None
     endpoint: str = DEFAULT_ENDPOINT
-    # None = auto: infer the resource_id from the voice id (official vs cloned).
-    resource_id: str | None = None
+    ark_api_key: str | None = None
+    ark_endpoint: str = DEFAULT_ARK_ENDPOINT
     default_voice: str | None = None
     default_model: str | None = None
 
 
 @dataclass
 class Config:
-    version: int = 1
+    version: int = CONFIG_VERSION
     active: str = "default"
     profiles: dict[str, Profile] = field(default_factory=lambda: {"default": Profile()})
+
+
+def _endpoint(raw: Any, default: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        return default
+    if raw.strip().rstrip("/") in _LEGACY_ENDPOINTS:
+        return default
+    return raw.strip()
+
+
+def _model(raw: Any) -> str | None:
+    if not isinstance(raw, str) or not raw or raw.startswith(_LEGACY_MODEL_PREFIX):
+        return None
+    return raw
+
+
+def _profile_from(p: dict[str, Any]) -> Profile:
+    # Unknown keys (e.g. the 1.x `resource_id`) are ignored on purpose.
+    return Profile(
+        api_key=p.get("api_key"),
+        endpoint=_endpoint(p.get("endpoint"), DEFAULT_ENDPOINT),
+        ark_api_key=p.get("ark_api_key"),
+        ark_endpoint=_endpoint(p.get("ark_endpoint"), DEFAULT_ARK_ENDPOINT),
+        default_voice=p.get("default_voice"),
+        default_model=_model(p.get("default_model")),
+    )
 
 
 def load(path: Path = DEFAULT_CONFIG_PATH) -> Config:
@@ -51,23 +86,18 @@ def load(path: Path = DEFAULT_CONFIG_PATH) -> Config:
         if not isinstance(profiles_raw_obj, dict):
             raise TypeError(f"'profiles' must be an object, got {type(profiles_raw_obj).__name__}")
         profiles_raw: dict[str, Any] = cast("dict[str, Any]", profiles_raw_obj)
-        profiles: dict[str, Profile] = {
-            name: Profile(
-                api_key=p.get("api_key"),
-                endpoint=p.get("endpoint", DEFAULT_ENDPOINT),
-                resource_id=p.get("resource_id"),
-                default_voice=p.get("default_voice"),
-                default_model=p.get("default_model"),
-            )
-            for name, p in profiles_raw.items()
-        }  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType,reportUnknownArgumentType]
+        profiles: dict[str, Profile] = {}
+        for name, p in profiles_raw.items():
+            if not isinstance(p, dict):
+                raise TypeError(f"profile {name!r} must be an object")
+            profiles[name] = _profile_from(cast("dict[str, Any]", p))
     except (TypeError, AttributeError, KeyError) as e:
         raise CliError("IO_ERROR", f"config file has malformed structure: {path} ({e})") from e
 
     if not profiles:
         profiles = {"default": Profile()}
     return Config(
-        version=raw_dict.get("version", 1),
+        version=CONFIG_VERSION,
         active=raw_dict.get("active", "default"),
         profiles=profiles,
     )
@@ -76,7 +106,7 @@ def load(path: Path = DEFAULT_CONFIG_PATH) -> Config:
 def save(cfg: Config, path: Path = DEFAULT_CONFIG_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = {
-        "version": cfg.version,
+        "version": CONFIG_VERSION,
         "active": cfg.active,
         "profiles": {name: asdict(p) for name, p in cfg.profiles.items()},
     }

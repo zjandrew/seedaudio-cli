@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from pathlib import Path
@@ -12,12 +13,22 @@ import click
 
 import seedaudio_cli.core.create as _create_mod
 from seedaudio_cli.__main__ import emit
-from seedaudio_cli.core.client import resolve_auth
+from seedaudio_cli.core.client import ark_generations_url, resolve_ark_auth, resolve_endpoint
 from seedaudio_cli.core.config import load, resolve_profile
-from seedaudio_cli.core.create import CreateParams, build_create_body, parse_ref
+from seedaudio_cli.core.create import (
+    MODEL,
+    OUTPUT_FORMATS,
+    SUBTITLE_FORMATS,
+    CreateParams,
+    build_create_body,
+    parse_ref,
+)
 from seedaudio_cli.core.naming import make_stem, resolve_out_path
-from seedaudio_cli.core.request import ext_for
+from seedaudio_cli.core.request import deep_merge, ext_for
 from seedaudio_cli.framework.envelope import Success
+from seedaudio_cli.framework.errors import CliError
+
+_DATA_URI_RE = re.compile(r"^data:([^;,]+);base64,(.*)$", re.S)
 
 
 def _config_path() -> Path:
@@ -27,129 +38,149 @@ def _config_path() -> Path:
 
 
 def _redact_base64(body: dict[str, Any]) -> dict[str, Any]:
-    """Replace reference base64 blobs with <base64 NNKB> for safe stdout printing."""
+    """Replace data: URIs with <data:MIME;base64 NNKB> for safe stdout printing."""
 
     def walk(node: Any) -> Any:
         if isinstance(node, dict):
-            return {
-                k: (  # pyright: ignore[reportUnknownVariableType]
-                    f"<base64 {len(v) * 3 // 4 // 1024}KB>"
-                    if k in ("audio_data", "image_data") and isinstance(v, str)
-                    else walk(v)
-                )
-                for k, v in node.items()  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType]
-            }
+            return {k: walk(v) for k, v in node.items()}  # pyright: ignore[reportUnknownVariableType]
         if isinstance(node, list):
             return [walk(x) for x in node]  # pyright: ignore[reportUnknownVariableType]
+        if isinstance(node, str) and (m := _DATA_URI_RE.match(node)):
+            return f"<data:{m.group(1)};base64 {len(m.group(2)) * 3 // 4 // 1024}KB>"
         return node
 
     return walk(body)
 
 
+def _load_base_body(from_json: str | None) -> dict[str, Any]:
+    if not from_json:
+        return {}
+    try:
+        base: Any = json.loads(Path(from_json).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise CliError("INVALID_INPUT", f"--from-json is not valid JSON: {e}") from e
+    if not isinstance(base, dict):
+        raise CliError("INVALID_INPUT", "--from-json must contain a JSON object (the request body)")
+    return base  # pyright: ignore[reportUnknownVariableType]
+
+
 @click.command("create")
-@click.option("-p", "--prompt", "text_prompt", default=None, help="prompt / text (max 2048 chars)")
+@click.option(
+    "-p", "--prompt", "prompt", default=None, help="prompt incl. the exact words to speak (<=10000)"
+)
 @click.option(
     "--ref",
     "refs",
     multiple=True,
-    help="reference, repeatable: audio:PATH_OR_URL | voice:ID | image:PATH_OR_URL",
+    help="reference, repeatable: audio:PATH_OR_URL | voice:ID | image:PATH_OR_URL | video:URL",
 )
-@click.option("--encoding", type=click.Choice(["mp3", "wav", "pcm", "ogg_opus"]), default="mp3")
-@click.option("--sample-rate", "sample_rate", type=int, default=24000)
+@click.option("-m", "--model", default=None, help=f"Ark model id (default {MODEL})")
+@click.option("--encoding", type=click.Choice(list(OUTPUT_FORMATS)), default="mp3")
+@click.option(
+    "--sample-rate", "sample_rate", type=int, default=None, help="Hz (server default 44100)"
+)
 @click.option("--speech-rate", "speech_rate", type=int, default=None, help="[-50,100]")
 @click.option("--loudness-rate", "loudness_rate", type=int, default=None, help="[-50,100]")
 @click.option("--pitch", "pitch_rate", type=int, default=None, help="[-12,12]")
+@click.option(
+    "--subtitle",
+    type=click.Choice(list(SUBTITLE_FORMATS)),
+    default=None,
+    help="also download subtitles (srt = sentence level, jsonl = word level)",
+)
 @click.option("--watermark", is_flag=True, default=False, help="add AIGC rhythm watermark")
 @click.option(
     "--from-json",
     "from_json",
     type=click.Path(exists=True),
     default=None,
-    help="load base request body from JSON; other flags still override",
+    help="load a base request body from JSON; flags are merged on top",
 )
-@click.option("--out", default=None, help="output audio path")
-@click.option("--timeout", type=float, default=120.0)
+@click.option("--out", default=None, help="output audio path (trailing / treats as dir)")
+@click.option("--timeout", type=float, default=300.0)
 @click.pass_context
 def create(
     ctx: click.Context,
-    text_prompt: str | None,
+    prompt: str | None,
     refs: tuple[str, ...],
+    model: str | None,
     encoding: str,
-    sample_rate: int,
+    sample_rate: int | None,
     speech_rate: int | None,
     loudness_rate: int | None,
     pitch_rate: int | None,
+    subtitle: str | None,
     watermark: bool,
     from_json: str | None,
     out: str | None,
     timeout: float,
 ) -> None:
-    """Creative audio generation (seed-audio-1.0): prompt + reference audio/image, <=120s."""
+    """Generative audio (Seed Audio 1.5 on Ark): prompt + references → audio, <=6 min."""
     g = ctx.obj
+    env = dict(os.environ)
 
     cfg = load(_config_path())
-    profile_name = resolve_profile(cli=g.get("profile"), env=dict(os.environ), config=cfg)
+    profile_name = resolve_profile(cli=g.get("profile"), env=env, config=cfg)
     profile = cfg.profiles[profile_name]
 
+    base_body = _load_base_body(from_json)
     references = [parse_ref(a) for a in refs]
     params = CreateParams(
-        encoding=encoding,
+        model=model or base_body.get("model") or MODEL,
+        output_format=encoding,
         sample_rate=sample_rate,
         speech_rate=speech_rate,
         loudness_rate=loudness_rate,
         pitch_rate=pitch_rate,
+        subtitle=subtitle,
         watermark=watermark,
     )
-
-    base_body: dict[str, Any] = {}
-    if from_json:
-        base_body = json.loads(Path(from_json).read_text())
-    built = build_create_body(text_prompt=text_prompt or "", refs=references, params=params)
-    body: dict[str, Any] = {**base_body, **built}
+    built = build_create_body(prompt=prompt or "", refs=references, params=params)
+    body = deep_merge(base_body, built)
 
     if g.get("dry_run"):
-        endpoint = (g.get("endpoint") or profile.endpoint).rstrip("/")
+        endpoint = resolve_endpoint(
+            cli=g.get("ark_endpoint"), env=env, profile=profile.ark_endpoint, ark=True
+        )
         emit(
             ctx,
             Success(
                 data={
-                    "would_call": f"POST {endpoint}/api/v3/tts/create",
+                    "would_call": f"POST {ark_generations_url(endpoint)}",
                     "request": _redact_base64(body),
                 }
             ),
         )
         return
 
-    auth = resolve_auth(
-        cli_api_key=g.get("api_key"),
-        cli_endpoint=g.get("endpoint"),
-        cli_resource_id=g.get("resource_id"),
-        env=dict(os.environ),
-        profile_api_key=profile.api_key,
-        profile_endpoint=profile.endpoint,
-        profile_resource_id=profile.resource_id,
+    auth = resolve_ark_auth(
+        cli_api_key=g.get("ark_api_key"),
+        cli_endpoint=g.get("ark_endpoint"),
+        env=env,
+        profile_api_key=profile.ark_api_key,
+        profile_endpoint=profile.ark_endpoint,
     )
 
-    request_id = str(uuid.uuid4())
-    ext = ext_for(encoding)
-    out_path = resolve_out_path(out=out, stem=make_stem(request_id, int(time.time())), ext=ext)
+    stem = make_stem(str(uuid.uuid4()), int(time.time()))
+    out_path = resolve_out_path(out=out, stem=stem, ext=ext_for(encoding))
 
-    result = _create_mod.create_audio(
-        auth=auth, request_id=request_id, body=body, out_path=out_path, timeout=timeout
-    )
+    result = _create_mod.create_audio(auth=auth, body=body, out_path=out_path, timeout=timeout)
 
     data: dict[str, Any] = {
         "audio_path": str(result.audio_path),
         "bytes": result.audio_bytes,
         "encoding": encoding,
-        "sample_rate": sample_rate,
         "references": len(references),
-        "request_id": request_id,
+        "url": result.url,
+        "id": result.response_id,
+        "model": result.model,
     }
-    if result.original_duration is not None:
-        data["original_duration"] = result.original_duration
-    if result.duration is not None:
-        data["duration"] = result.duration
-    if result.url is not None:
-        data["url"] = result.url
+    if result.duration_ms is not None:
+        data["duration_ms"] = result.duration_ms
+    if result.final_duration_ms is not None:
+        data["final_duration_ms"] = result.final_duration_ms
+    if result.extra_audio_paths:
+        data["extra_audio_paths"] = [str(p) for p in result.extra_audio_paths]
+    if result.subtitle_paths:
+        data["subtitle_paths"] = [str(p) for p in result.subtitle_paths]
     emit(ctx, Success(data=data))

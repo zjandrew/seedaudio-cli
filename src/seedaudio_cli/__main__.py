@@ -32,9 +32,14 @@ class _Root(click.Group):
 
 @click.group(name="seedaudio-cli", cls=_Root, invoke_without_command=False)
 @click.version_option(__version__, prog_name="seedaudio-cli")
-@click.option("--endpoint", default=None, help="override endpoint for this invocation")
-@click.option("--api-key", default=None, help="override X-Api-Key for this invocation")
-@click.option("--resource-id", "resource_id", default=None, help="override X-Api-Resource-Id")
+@click.option("--endpoint", default=None, help="override the Seed TTS 3.0 endpoint")
+@click.option("--api-key", default=None, help="override the Seed TTS 3.0 X-Api-Key")
+@click.option(
+    "--ark-endpoint", "ark_endpoint", default=None, help="override the Ark endpoint (create)"
+)
+@click.option(
+    "--ark-api-key", "ark_api_key", default=None, help="override the Ark API key (create)"
+)
 @click.option("--profile", default=None, help="select a saved profile")
 @click.option("--format", "fmt", type=click.Choice(["json", "table"]), default="json")
 @click.option("--jq", "jq_expr", default=None, help="dotted-path filter on envelope.data")
@@ -46,7 +51,8 @@ def root(
     ctx: click.Context,
     endpoint: str | None,
     api_key: str | None,
-    resource_id: str | None,
+    ark_endpoint: str | None,
+    ark_api_key: str | None,
     profile: str | None,
     fmt: str,
     jq_expr: str | None,
@@ -54,13 +60,16 @@ def root(
     verbose: bool,
     yes: bool,
 ) -> None:
-    """Volcengine Doubao speech synthesis (TTS) CLI."""
+    """Volcengine Doubao speech CLI.
+
+    Seed TTS 3.0 (synthesize / dialogue) + Seed Audio 1.5 on Ark (create)."""
     ctx.ensure_object(dict)
     ctx.obj.update(
         {
             "endpoint": endpoint,
             "api_key": api_key,
-            "resource_id": resource_id,
+            "ark_endpoint": ark_endpoint,
+            "ark_api_key": ark_api_key,
             "profile": profile,
             "format": fmt,
             "jq": jq_expr,

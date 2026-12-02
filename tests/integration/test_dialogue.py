@@ -11,6 +11,10 @@ from click.testing import CliRunner
 from seedaudio_cli.__main__ import root
 from tests.conftest import DEFAULT_AUDIO, FakeStream
 
+V1 = "multi_male_m191_v3_uranus_bigtts"
+V2 = "multi_female_tuanzi_v3_uranus_bigtts"
+V3 = "multi_male_taocheng_v3_uranus_bigtts"
+
 SCRIPT = "旁白: 夜深了。\n小美: 你回来啦？\n阿强: 嗯，堵车了。"
 
 
@@ -36,11 +40,11 @@ def test_dry_run_lists_lines_and_roles(tmp_config: Path) -> None:
             "-p",
             SCRIPT,
             "--voice",
-            "旁白=zh_male_x_uranus_bigtts",
+            f"旁白={V1}",
             "--voice",
-            "小美=zh_female_y_uranus_bigtts",
+            f"小美={V2}",
             "--voice",
-            "阿强=zh_male_z_uranus_bigtts",
+            f"阿强={V3}",
         ]
     )
     assert res.exit_code == 0, res.output
@@ -70,20 +74,62 @@ def test_dialogue_concats_in_order(
             "--out",
             str(out),
             "--voice",
-            "旁白=zh_male_x_uranus_bigtts",
+            f"旁白={V1}",
             "--voice",
-            "小美=S_gReUP2I72",
+            f"小美={V2}",
             "--voice",
-            "阿强=zh_male_z_uranus_bigtts",
+            f"阿强={V3}",
         ]
     )
     assert res.exit_code == 0, res.output
     data = _data(res.output)
     assert data["lines"] == 3
     assert out.read_bytes() == DEFAULT_AUDIO * 3
-    # Per-line resource id inferred: line 2 uses a cloned voice → seed-icl-2.0.
-    assert fake_tts.calls[1]["headers"]["X-Api-Resource-Id"] == "seed-icl-2.0"
-    assert fake_tts.calls[0]["headers"]["X-Api-Resource-Id"] == "seed-tts-2.0"
+    # One request per line, voice in the URL path.
+    assert [c["url"].split("/")[-2] for c in fake_tts.calls] == [V1, V2, V3]
+    assert [c["body"]["text"] for c in fake_tts.calls] == ["夜深了。", "你回来啦？", "嗯，堵车了。"]
+
+
+def test_dialogue_wav_concat_without_ffmpeg(
+    tmp_config: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import wave
+
+    from tests.conftest import tts_events
+
+    monkeypatch.setattr("seedaudio_cli.core.concat.have_ffmpeg", lambda: False)
+    fake = FakeStream(chunks=tts_events(b"\x01\x00" * 10))
+    monkeypatch.setattr("seedaudio_cli.core.synth._stream_chunks", fake)
+    out = tmp_path / "dlg.wav"
+    res = _run(
+        [
+            "dialogue",
+            "-p",
+            SCRIPT,
+            "--encoding",
+            "wav",
+            "--language",
+            "zh",
+            "--pronounce",
+            "堵车/(du3)(che1)",
+            "--out",
+            str(out),
+            "--voice",
+            f"旁白={V1}",
+            "--voice",
+            f"小美={V2}",
+            "--voice",
+            f"阿强={V3}",
+        ]
+    )
+    assert res.exit_code == 0, res.output
+    assert _data(res.output)["concat"] == "wav"
+    with wave.open(str(out), "rb") as w:
+        assert w.getnframes() == 30  # 3 lines x 10 frames
+    body = fake.calls[2]["body"]
+    assert body["output_format"]["format"] == "pcm"
+    assert body["language_code"] == "zh"
+    assert body["pronunciation_dictionary"] == {"tone": ["堵车/(du3)(che1)"]}
 
 
 def test_dialogue_per_role_instruct(
@@ -100,11 +146,11 @@ def test_dialogue_per_role_instruct(
             "--out",
             str(tmp_path / "a.pcm"),
             "--voice",
-            "小美=zh_female_y_uranus_bigtts",
+            f"小美={V2}",
             "--instruct",
             "小美=用温柔的语气说",
         ]
     )
     assert res.exit_code == 0, res.output
-    body = fake_tts.calls[0]["body"]["req_params"]
-    assert body["context_texts"] == ["用温柔的语气说"]
+    body = fake_tts.calls[0]["body"]
+    assert body["voice_settings"] == {"instructions": ["用温柔的语气说"]}

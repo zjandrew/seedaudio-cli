@@ -12,11 +12,19 @@ import click
 
 import seedaudio_cli.core.synth as _synth_mod
 from seedaudio_cli.__main__ import emit
-from seedaudio_cli.core.client import Auth, resolve_auth, resource_id_for_voice
-from seedaudio_cli.core.config import DEFAULT_ENDPOINT, load, resolve_profile
+from seedaudio_cli.core.client import resolve_auth, resolve_endpoint, tts_url
+from seedaudio_cli.core.config import load, resolve_profile
 from seedaudio_cli.core.naming import make_stem, resolve_out_path
-from seedaudio_cli.core.request import RequestParams, build_req_params, ext_for
+from seedaudio_cli.core.request import (
+    ENCODINGS,
+    RequestParams,
+    build_tts_body,
+    deep_merge,
+    effective_sample_rate,
+    ext_for,
+)
 from seedaudio_cli.framework.envelope import Success
+from seedaudio_cli.framework.errors import CliError
 
 
 def _config_path() -> Path:
@@ -32,24 +40,50 @@ def _read_text(prompt_text: str | None, text_file: str | None) -> str:
     return prompt_text or ""
 
 
+def _load_base_body(from_json: str | None) -> dict[str, Any]:
+    if not from_json:
+        return {}
+    try:
+        base: Any = json.loads(Path(from_json).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise CliError("INVALID_INPUT", f"--from-json is not valid JSON: {e}") from e
+    if not isinstance(base, dict):
+        raise CliError("INVALID_INPUT", "--from-json must contain a JSON object (the request body)")
+    return base  # pyright: ignore[reportUnknownVariableType]
+
+
 @click.command("synthesize")
-@click.option("-p", "--text", "prompt_text", default=None, help="text to synthesize")
+@click.option(
+    "-p", "--text", "prompt_text", default=None, help="text to synthesize (inline [tags] ok)"
+)
 @click.option("--text-file", "text_file", type=click.Path(exists=True), default=None)
-@click.option("--voice", "--speaker", "voice", default=None, help="voice id (speaker)")
-@click.option("-m", "--model", default=None, help="seed-tts-2.0-standard | seed-tts-2.0-expressive")
+@click.option("--voice", "--speaker", "voice", default=None, help="Seed TTS 3.0 voice id")
+@click.option("-m", "--model", default=None, help="model_id (default doubao-seed-tts-3.0)")
 @click.option("--ssml", is_flag=True, default=False, help="treat text as SSML markup")
 @click.option(
     "--encoding",
-    type=click.Choice(["mp3", "wav", "pcm", "ogg_opus"]),
+    type=click.Choice(list(ENCODINGS)),
     default="mp3",
-    help="audio format (audio_params.format)",
+    help="mp3 | wav | pcm | ogg_opus (wav = pcm + local RIFF header)",
 )
-@click.option("--sample-rate", "sample_rate", type=int, default=24000)
-@click.option("--bit-rate", "bit_rate", type=int, default=None, help="mp3 only, bps")
-@click.option("--speech-rate", "speech_rate", type=int, default=None, help="[-50,100]")
-@click.option("--loudness-rate", "loudness_rate", type=int, default=None, help="[-50,100]")
-@click.option("--pitch", type=int, default=None, help="[-12,12]")
-@click.option("--instruct", "instruct", multiple=True, help="voice instruction, repeatable")
+@click.option("--sample-rate", "sample_rate", type=int, default=None, help="Hz (default 24000)")
+@click.option(
+    "--bit-rate", "bit_rate", type=int, default=None, help="64000 | 160000 (mp3/ogg_opus)"
+)
+@click.option("--speed", type=float, default=None, help="speech speed multiplier [0.5, 2.0]")
+@click.option("--volume", type=float, default=None, help="volume multiplier [0.5, 2.0]")
+@click.option("--pitch", type=int, default=None, help="pitch shift in semitones [-12, 12]")
+@click.option("--instruct", "instruct", multiple=True, help="expression instruction, repeatable")
+@click.option("--language", default=None, help="language_code, e.g. zh / en / zh-CN-x-sichuan")
+@click.option("--dialect-boost", "dialect_boost", is_flag=True, default=False)
+@click.option("--similarity-boost", "similarity_boost", is_flag=True, default=False)
+@click.option(
+    "--pronounce",
+    "pronounce",
+    multiple=True,
+    help="WORD/(pin1)(yin1) or WORD/REPLACEMENT, repeatable",
+)
+@click.option("--markdown", is_flag=True, default=False, help="enable_markdown_filter")
 @click.option("--silence-ms", "silence_ms", type=int, default=None, help="trailing silence, ms")
 @click.option("--subtitle", "subtitle", is_flag=True, default=False, help="request word timestamps")
 @click.option("--out", default=None, help="output audio path (trailing / treats as dir)")
@@ -59,7 +93,7 @@ def _read_text(prompt_text: str | None, text_file: str | None) -> str:
     "from_json",
     type=click.Path(exists=True),
     default=None,
-    help="load base req_params from JSON; other flags still override",
+    help="load a base 3.0 request body from JSON; flags are merged on top",
 )
 @click.option("--timeout", type=float, default=60.0)
 @click.pass_context
@@ -71,12 +105,17 @@ def synthesize(
     model: str | None,
     ssml: bool,
     encoding: str,
-    sample_rate: int,
+    sample_rate: int | None,
     bit_rate: int | None,
-    speech_rate: int | None,
-    loudness_rate: int | None,
+    speed: float | None,
+    volume: float | None,
     pitch: int | None,
     instruct: tuple[str, ...],
+    language: str | None,
+    dialect_boost: bool,
+    similarity_boost: bool,
+    pronounce: tuple[str, ...],
+    markdown: bool,
     silence_ms: int | None,
     subtitle: bool,
     out: str | None,
@@ -84,94 +123,87 @@ def synthesize(
     from_json: str | None,
     timeout: float,
 ) -> None:
-    """Synthesize speech from text (Doubao TTS)."""
+    """Synthesize speech from text (Seed TTS 3.0)."""
     g = ctx.obj
+    env = dict(os.environ)
 
     cfg = load(_config_path())
-    profile_name = resolve_profile(cli=g.get("profile"), env=dict(os.environ), config=cfg)
+    profile_name = resolve_profile(cli=g.get("profile"), env=env, config=cfg)
     profile = cfg.profiles[profile_name]
 
+    base_body = _load_base_body(from_json)
     text = _read_text(prompt_text, text_file)
     chosen_voice = voice or profile.default_voice
-    chosen_model = model or profile.default_model
+    chosen_model = model or base_body.get("model_id") or profile.default_model
 
     params = RequestParams(
-        speaker=chosen_voice,
+        voice=chosen_voice,
         model=chosen_model,
         ssml=ssml,
         encoding=encoding,
         sample_rate=sample_rate,
         bit_rate=bit_rate,
-        speech_rate=speech_rate,
-        loudness_rate=loudness_rate,
+        speed=speed,
+        volume=volume,
         pitch=pitch,
-        enable_subtitle=subtitle,
-        instruct=list(instruct),
+        instructions=list(instruct),
+        language=language,
+        dialect_boost=dialect_boost,
+        similarity_boost=similarity_boost,
+        pronounce=list(pronounce),
+        markdown=markdown,
+        subtitle=subtitle,
         silence_ms=silence_ms,
     )
-
-    base_params: dict[str, Any] = {}
-    if from_json:
-        base_params = json.loads(Path(from_json).read_text())
-    req_params: dict[str, Any] = {**base_params, **build_req_params(text=text, params=params)}
-
-    # resource_id: explicit flag > profile pin > inferred from the voice (official vs cloned).
-    resource_id = (
-        g.get("resource_id") or profile.resource_id or resource_id_for_voice(chosen_voice or "")
-    )
-    endpoint = (g.get("endpoint") or profile.endpoint or DEFAULT_ENDPOINT).rstrip("/")
+    body = deep_merge(base_body, build_tts_body(text=text, params=params))
+    assert chosen_voice  # build_tts_body validated it
+    rate = effective_sample_rate(params)
 
     if g.get("dry_run"):
-        emit(
-            ctx,
-            Success(
-                data={
-                    "would_call": f"POST {endpoint}/api/v3/tts/unidirectional",
-                    "resource_id": resource_id,
-                    "request": {"req_params": req_params},
-                }
-            ),
-        )
+        endpoint = resolve_endpoint(cli=g.get("endpoint"), env=env, profile=profile.endpoint)
+        data: dict[str, Any] = {
+            "would_call": f"POST {tts_url(endpoint, chosen_voice)}",
+            "request": body,
+        }
+        if encoding == "wav":
+            data["note"] = "wav: requests pcm (s16le mono) and wraps a RIFF header locally"
+        emit(ctx, Success(data=data))
         return
 
     auth = resolve_auth(
         cli_api_key=g.get("api_key"),
         cli_endpoint=g.get("endpoint"),
-        cli_resource_id=g.get("resource_id"),
-        env=dict(os.environ),
+        env=env,
         profile_api_key=profile.api_key,
         profile_endpoint=profile.endpoint,
-        profile_resource_id=profile.resource_id,
     )
-    # Apply the inferred/pinned resource_id resolved above (resolve_auth would
-    # otherwise fall back to the built-in default for unpinned profiles).
-    auth = Auth(api_key=auth.api_key, endpoint=auth.endpoint, resource_id=resource_id)
 
     request_id = str(uuid.uuid4())
-    ext = ext_for(encoding)
-    out_path = resolve_out_path(out=out, stem=make_stem(request_id, int(time.time())), ext=ext)
+    out_path = resolve_out_path(
+        out=out, stem=make_stem(request_id, int(time.time())), ext=ext_for(encoding)
+    )
 
     result = _synth_mod.synthesize(
         auth=auth,
+        voice=chosen_voice,
         request_id=request_id,
-        req_params=req_params,
+        body=body,
         out_path=out_path,
+        wav_sample_rate=rate if encoding == "wav" else None,
         timeout=timeout,
     )
 
-    data: dict[str, Any] = {
+    out_data: dict[str, Any] = {
         "audio_path": str(result.audio_path),
         "bytes": result.audio_bytes,
         "voice": chosen_voice,
+        "model": body.get("model_id"),
         "encoding": encoding,
-        "sample_rate": sample_rate,
-        "resource_id": auth.resource_id,
+        "sample_rate": rate,
         "request_id": request_id,
     }
-    if chosen_model:
-        data["model"] = chosen_model
-    if result.usage is not None:
-        data["usage"] = result.usage
+    if result.session_id:
+        out_data["session_id"] = result.session_id
     if subtitle and result.words:
         sub_path = (
             resolve_out_path(
@@ -183,6 +215,6 @@ def synthesize(
             else out_path.with_suffix(out_path.suffix + ".words.json")
         )
         sub_path.write_text(json.dumps(result.words, ensure_ascii=False, indent=2))
-        data["subtitle_path"] = str(sub_path)
+        out_data["subtitle_path"] = str(sub_path)
 
-    emit(ctx, Success(data=data))
+    emit(ctx, Success(data=out_data))

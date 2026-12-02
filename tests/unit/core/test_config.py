@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from seedaudio_cli.core.config import (
+    DEFAULT_ARK_ENDPOINT,
     DEFAULT_ENDPOINT,
     Config,
     Profile,
@@ -22,16 +23,15 @@ def test_load_missing_returns_default(tmp_path: Path) -> None:
     cfg = load(tmp_path / "nope.json")
     assert cfg.active == "default"
     assert cfg.profiles["default"].endpoint == DEFAULT_ENDPOINT
-    assert cfg.profiles["default"].resource_id is None  # auto: inferred per voice
+    assert cfg.profiles["default"].ark_endpoint == DEFAULT_ARK_ENDPOINT
+    assert cfg.profiles["default"].ark_api_key is None
 
 
 def test_save_then_load_roundtrip(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     cfg = Config(
         active="prod",
-        profiles={
-            "prod": Profile(api_key="sk-abc", default_voice="vv", resource_id="seed-icl-2.0")
-        },
+        profiles={"prod": Profile(api_key="sk-abc", ark_api_key="ark-xyz", default_voice="vv")},
     )
     save(cfg, path)
     assert oct(path.stat().st_mode)[-3:] == "600"
@@ -39,7 +39,46 @@ def test_save_then_load_roundtrip(tmp_path: Path) -> None:
     assert again.active == "prod"
     assert again.profiles["prod"].api_key == "sk-abc"
     assert again.profiles["prod"].default_voice == "vv"
-    assert again.profiles["prod"].resource_id == "seed-icl-2.0"
+    assert again.profiles["prod"].ark_api_key == "ark-xyz"
+    assert "resource_id" not in json.loads(path.read_text())["profiles"]["prod"]
+
+
+def test_load_migrates_v1_profile(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "active": "default",
+                "profiles": {
+                    "default": {
+                        "api_key": "k",
+                        "endpoint": "https://openspeech.bytedance.com",
+                        "resource_id": "seed-icl-2.0",
+                        "default_voice": "multi_female_tuanzi_v3_uranus_bigtts",
+                        "default_model": "seed-tts-2.0-expressive",
+                    }
+                },
+            }
+        )
+    )
+    p = load(path).profiles["default"]
+    assert p.endpoint == DEFAULT_ENDPOINT  # legacy openspeech host → 3.0 default
+    assert p.default_model is None  # 2.0 model names are dropped
+    assert p.ark_endpoint == DEFAULT_ARK_ENDPOINT
+    assert p.api_key == "k"
+
+
+def test_load_keeps_custom_endpoint_and_hand_added_ark_key(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text(
+        json.dumps(
+            {"profiles": {"default": {"endpoint": "https://proxy.example", "ark_api_key": "ark-1"}}}
+        )
+    )
+    p = load(path).profiles["default"]
+    assert p.endpoint == "https://proxy.example"
+    assert p.ark_api_key == "ark-1"
 
 
 def test_load_rejects_non_object(tmp_path: Path) -> None:

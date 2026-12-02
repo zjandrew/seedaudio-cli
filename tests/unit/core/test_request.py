@@ -1,90 +1,137 @@
 # tests/unit/core/test_request.py
 from __future__ import annotations
 
-import json
+from typing import Any
 
 import pytest
 
-from seedaudio_cli.core.request import RequestParams, build_req_params, ext_for
+from seedaudio_cli.core.request import (
+    DEFAULT_MODEL,
+    RequestParams,
+    build_tts_body,
+    deep_merge,
+    ext_for,
+    looks_like_legacy_voice,
+)
 from seedaudio_cli.framework.errors import CliError
 
-
-def _params(**over: object) -> RequestParams:
-    p = RequestParams(speaker="zh_female_vv_uranus_bigtts")
-    for k, v in over.items():
-        setattr(p, k, v)
-    return p
+VOICE = "multi_female_tuanzi_v3_uranus_bigtts"
 
 
-def test_basic_text() -> None:
-    req = build_req_params(text="你好", params=_params())
-    assert req["text"] == "你好"
-    assert req["speaker"] == "zh_female_vv_uranus_bigtts"
-    assert req["audio_params"] == {"format": "mp3", "sample_rate": 24000}
+def _p(**kw: Any) -> RequestParams:
+    return RequestParams(voice=VOICE, **kw)
 
 
-def test_ssml_routes_to_ssml_field() -> None:
-    req = build_req_params(text="<speak>hi</speak>", params=_params(ssml=True))
-    assert req["ssml"] == "<speak>hi</speak>"
-    assert "text" not in req
+def test_minimal_body() -> None:
+    body = build_tts_body(text="你好", params=_p())
+    assert body == {
+        "model_id": DEFAULT_MODEL,
+        "text": "你好",
+        "output_format": {"format": "mp3", "sample_rate": 24000},
+    }
+    assert "voice" not in body and "speaker" not in body  # voice goes in the URL
 
 
-def test_missing_text_raises() -> None:
-    with pytest.raises(CliError) as ei:
-        build_req_params(text="", params=_params())
-    assert ei.value.code == "INVALID_INPUT"
-
-
-def test_missing_voice_raises() -> None:
-    with pytest.raises(CliError) as ei:
-        build_req_params(text="hi", params=RequestParams(speaker=None))
-    assert ei.value.code == "INVALID_INPUT"
-
-
-def test_invalid_sample_rate() -> None:
-    with pytest.raises(CliError):
-        build_req_params(text="hi", params=_params(sample_rate=12345))
-
-
-def test_bit_rate_requires_mp3() -> None:
-    with pytest.raises(CliError):
-        build_req_params(text="hi", params=_params(encoding="wav", bit_rate=64000))
-
-
-def test_ranges_enforced() -> None:
-    with pytest.raises(CliError):
-        build_req_params(text="hi", params=_params(speech_rate=200))
-    with pytest.raises(CliError):
-        build_req_params(text="hi", params=_params(pitch=20))
-
-
-def test_invalid_model() -> None:
-    with pytest.raises(CliError):
-        build_req_params(text="hi", params=_params(model="seed-tts-99"))
-
-
-def test_instruct_and_pitch_and_silence() -> None:
-    req = build_req_params(
-        text="hi",
-        params=_params(instruct=["用开心的语气说"], pitch=3, silence_ms=500),
-    )
-    assert req["context_texts"] == ["用开心的语气说"]
-    assert req["post_process"] == {"pitch": 3}
-    assert json.loads(req["additions"]) == {"silence_duration": 500}
-
-
-def test_audio_param_passthrough() -> None:
-    req = build_req_params(
-        text="hi",
-        params=_params(encoding="mp3", bit_rate=128000, speech_rate=10, loudness_rate=-5),
-    )
-    ap = req["audio_params"]
-    assert ap["bit_rate"] == 128000
-    assert ap["speech_rate"] == 10
-    assert ap["loudness_rate"] == -5
-
-
-def test_ext_for() -> None:
-    assert ext_for("mp3") == "mp3"
+def test_wav_requests_pcm() -> None:
+    body = build_tts_body(text="hi", params=_p(encoding="wav", sample_rate=16000))
+    assert body["output_format"] == {"format": "pcm", "sample_rate": 16000}
+    assert ext_for("wav") == "wav"
     assert ext_for("ogg_opus") == "ogg"
-    assert ext_for("pcm") == "pcm"
+
+
+def test_ogg_opus_defaults_to_48k_and_rejects_others() -> None:
+    body = build_tts_body(text="hi", params=_p(encoding="ogg_opus"))
+    assert body["output_format"]["sample_rate"] == 48000
+    with pytest.raises(CliError):
+        build_tts_body(text="hi", params=_p(encoding="ogg_opus", sample_rate=24000))
+
+
+def test_full_body_maps_every_flag() -> None:
+    body = build_tts_body(
+        text="[happy] 你好",
+        params=_p(
+            model="doubao-seed-tts-3.0",
+            bit_rate=160000,
+            speed=1.2,
+            volume=0.8,
+            pitch=-3,
+            instructions=["温柔自然"],
+            language="zh-CN-x-sichuan",
+            dialect_boost=True,
+            similarity_boost=True,
+            pronounce=["北京/(bei3)(jing1)"],
+            markdown=True,
+            subtitle=True,
+            silence_ms=500,
+        ),
+    )
+    assert body["language_code"] == "zh-CN-x-sichuan"
+    assert body["output_format"] == {"format": "mp3", "sample_rate": 24000, "bit_rate": 160000}
+    assert body["voice_settings"] == {
+        "speed": 1.2,
+        "volume": 0.8,
+        "pitch": -3,
+        "instructions": ["温柔自然"],
+        "dialect_boost": True,
+        "similarity_boost": True,
+    }
+    assert body["pronunciation_dictionary"] == {"tone": ["北京/(bei3)(jing1)"]}
+    assert body["enable_subtitle"] is True
+    assert body["enable_markdown_filter"] is True
+    assert body["silence_duration"] == 500
+
+
+def test_ssml_uses_ssml_field() -> None:
+    body = build_tts_body(text="<speak>hi</speak>", params=_p(ssml=True))
+    assert body["ssml"] == "<speak>hi</speak>"
+    assert "text" not in body
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"speed": 2.5},
+        {"volume": 0.1},
+        {"pitch": 13},
+        {"silence_ms": 30001},
+        {"sample_rate": 12345},
+        {"bit_rate": 128000},
+        {"bit_rate": 64000, "encoding": "pcm"},
+        {"bit_rate": 160000, "sample_rate": 8000},
+        {"pronounce": ["北京"]},
+        {"pronounce": ["/(bei3)"]},
+        {"instructions": ["  "]},
+        {"encoding": "flac"},
+    ],
+)
+def test_invalid_params(kw) -> None:  # type: ignore[no-untyped-def]
+    with pytest.raises(CliError) as ei:
+        build_tts_body(text="hi", params=_p(**kw))
+    assert ei.value.code == "INVALID_INPUT"
+
+
+def test_missing_text_voice_and_too_long() -> None:
+    with pytest.raises(CliError):
+        build_tts_body(text="", params=_p())
+    with pytest.raises(CliError):
+        build_tts_body(text="hi", params=RequestParams())
+    with pytest.raises(CliError) as ei:
+        build_tts_body(text="字" * 10001, params=_p())
+    assert "10000" in ei.value.message
+
+
+def test_deep_merge_overrides_leaves_and_keeps_siblings() -> None:
+    base = {"watermark": {"aigc_watermark": True}, "output_format": {"bit_rate": 64000}}
+    over = {"output_format": {"format": "mp3", "sample_rate": 24000}, "text": "x"}
+    assert deep_merge(base, over) == {
+        "watermark": {"aigc_watermark": True},
+        "output_format": {"bit_rate": 64000, "format": "mp3", "sample_rate": 24000},
+        "text": "x",
+    }
+
+
+def test_looks_like_legacy_voice() -> None:
+    assert looks_like_legacy_voice("zh_female_vv_uranus_bigtts")
+    assert looks_like_legacy_voice("BV001_streaming")
+    assert not looks_like_legacy_voice(VOICE)
+    assert not looks_like_legacy_voice("S_gReUP2I72")
