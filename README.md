@@ -124,6 +124,10 @@ seedaudio-cli voices --search 有声阅读
 seedaudio-cli --dry-run synthesize -p "..." --voice multi_female_tuanzi_v3_uranus_bigtts
 ```
 
+The global `--jq` takes a path only (`.`, `.audio_path`, `.voices[0].id`); it is not full jq.
+Anything else is rejected with exit code 2 before any API call. For more, pipe the JSON output
+to real `jq`.
+
 Less common request fields (`session_id`, `text_normalization`, `watermark`, …) can be passed
 with `--from-json base.json`; it is deep-merged with the flags, and flags win.
 

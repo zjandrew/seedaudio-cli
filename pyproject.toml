@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zjandrew-seedaudio-cli"
-version = "2.0.0"
+version = "2.0.1"
 description = "CLI for Volcengine Seed TTS 3.0 speech synthesis and Seed Audio 1.5 generative audio, with a companion Claude Code SKILL"
 readme = "README.md"
 requires-python = ">=3.10"

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -25,29 +24,6 @@ class Failure:
 
 
 Envelope = Success | Failure
-
-
-_TOKEN_RE = re.compile(r"\.([A-Za-z_][A-Za-z0-9_]*)|\[(\d+)\]")
-
-
-def apply_jq(env: Success, expr: str) -> Success:
-    """Minimal dotted-path / array-index filter. Not real jq."""
-    if not expr.startswith("."):
-        raise ValueError("jq expression must start with '.'")
-    cur: Any = env.data
-    for m in _TOKEN_RE.finditer(expr):
-        key, idx = m.group(1), m.group(2)
-        if cur is None:
-            return Success(data=None)
-        if key is not None:
-            cur = cur.get(key) if isinstance(cur, dict) else None  # pyright: ignore[reportUnknownVariableType,reportUnknownMemberType]
-        else:
-            assert idx is not None
-            try:
-                cur = cur[int(idx)] if isinstance(cur, list) else None  # pyright: ignore[reportUnknownVariableType]
-            except IndexError:
-                cur = None
-    return Success(data=cur)
 
 
 def _to_dict(env: Envelope) -> dict[str, Any]:

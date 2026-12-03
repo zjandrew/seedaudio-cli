@@ -185,7 +185,7 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice multi_female_tuanzi
 - TTS 合成是**流式同步**的,通常几秒内返回;文本越长越慢。默认超时 60s,超长文本可加 `--timeout 180`。
 - 计费按输入字符数(汉字计 2)。
 - 音频文件务必传 `--out` 显式路径,别在任意目录默认落盘。
-- 脚本场景首选默认 `--format json` + 全局 `--jq '.audio_path'`,稳定可解析。
+- 脚本场景首选默认 `--format json` + 全局 `--jq '.audio_path'`,稳定可解析。`--jq` **只支持路径**(`.`、`.audio_path`、`.voices[0].id`),不是完整 jq;写成 `{a,b}`、`.a | .b` 这类会在发请求前报 `INVALID_INPUT`(exit 2)。要多字段或复杂过滤,就不加 `--jq`,把 JSON 输出管道给真正的 `jq`。
 
 ## 1.13 生成式音频 `create` —— 默认不用,由用户主动选(≤6 分钟)
 

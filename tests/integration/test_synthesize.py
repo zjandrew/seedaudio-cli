@@ -238,3 +238,28 @@ def test_default_voice_from_profile(tmp_config: Path, tmp_path: Path, fake_tts: 
 def test_resource_id_flag_is_gone(tmp_config: Path) -> None:
     res = CliRunner().invoke(root, ["--resource-id", "x", "voices"])
     assert res.exit_code == 2
+
+
+def test_jq_selects_field(tmp_config: Path, tmp_path: Path, fake_tts: FakeStream) -> None:
+    out = tmp_path / "a.mp3"
+    res = CliRunner().invoke(
+        root, ["--jq", ".bytes", "synthesize", "-p", "hi", "--voice", TTS3_VOICE, "--out", str(out)]
+    )
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output) == {"ok": True, "data": len(DEFAULT_AUDIO)}
+
+
+def test_bad_jq_fails_before_any_request(
+    tmp_config: Path, tmp_path: Path, fake_tts: FakeStream
+) -> None:
+    out = tmp_path / "a.mp3"
+    res = CliRunner().invoke(
+        root,
+        ["--jq", "{bytes}", "synthesize", "-p", "hi", "--voice", TTS3_VOICE, "--out", str(out)],
+    )
+    assert res.exit_code == 2, res.output
+    err = json.loads(res.output)["error"]
+    assert err["code"] == "INVALID_INPUT"
+    assert "{bytes}" in err["message"]
+    assert fake_tts.calls == []
+    assert not out.exists()

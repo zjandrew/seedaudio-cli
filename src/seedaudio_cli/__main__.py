@@ -7,8 +7,9 @@ from typing import Any
 
 import click
 
-from seedaudio_cli.framework.envelope import Envelope, Success, apply_jq, render
+from seedaudio_cli.framework.envelope import Envelope, Success, render
 from seedaudio_cli.framework.errors import CliError, exit_code_for, translate
+from seedaudio_cli.framework.jq import apply_jq, parse_jq
 
 try:
     # Single source of truth: the version declared in pyproject.toml / package metadata.
@@ -42,7 +43,12 @@ class _Root(click.Group):
 )
 @click.option("--profile", default=None, help="select a saved profile")
 @click.option("--format", "fmt", type=click.Choice(["json", "table"]), default="json")
-@click.option("--jq", "jq_expr", default=None, help="dotted-path filter on envelope.data")
+@click.option(
+    "--jq",
+    "jq_expr",
+    default=None,
+    help="path filter on envelope.data: . | .key | .key[0].sub (not full jq)",
+)
 @click.option("--dry-run", is_flag=True, default=False)
 @click.option("--verbose", is_flag=True, default=False)
 @click.option("--yes", is_flag=True, default=False)
@@ -63,6 +69,8 @@ def root(
     """Volcengine Doubao speech CLI.
 
     Seed TTS 3.0 (synthesize / dialogue) + Seed Audio 1.5 on Ark (create)."""
+    if jq_expr is not None:
+        parse_jq(jq_expr)  # fail fast: before the subcommand makes any API call
     ctx.ensure_object(dict)
     ctx.obj.update(
         {
@@ -82,7 +90,7 @@ def root(
 
 def emit(ctx: click.Context, env: Envelope) -> None:
     g = ctx.obj
-    if isinstance(env, Success) and g.get("jq"):
+    if isinstance(env, Success) and g.get("jq") is not None:
         env = apply_jq(env, g["jq"])
     out = render(env, fmt=g.get("format") or "json")
     click.echo(out)
