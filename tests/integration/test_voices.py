@@ -24,7 +24,7 @@ def test_voices_lists_only_3_0_presets_plus_flagged_clone() -> None:
     assert all("_v3_" in v["id"] for v in presets)
     assert all("resource_id" not in v for v in data["voices"])
     clone = next(v for v in data["voices"] if v["id"] == "S_gReUP2I72")
-    assert clone["status"] == "pending_verification"
+    assert clone["status"] == "verified"
 
 
 def test_voices_filter_language_prefix() -> None:

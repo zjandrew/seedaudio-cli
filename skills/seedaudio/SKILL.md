@@ -103,7 +103,11 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice multi_female_tuanzi
 - 所有 3.0 预置音色都支持**指令遵循、跨语种、情感标签**,没有 standard/expressive 之分。中文音色也能说英文,但英文场景更推荐英文音色。
 - `seedaudio-cli voices` 列的是从[官方 3.0 音色表](https://docs.volcengine.com/docs/doubao-voice/voice-list-3-0-1)转录的 69 个音色(带场景标签,`--language` / `--gender` / `--search` 过滤);官方表可能还有更新,不确定时让用户去文档/控制台确认。
 - 选音色优先级:用户指定 > profile `default_voice` > 按场景从 voices 里挑(见 `references/voices-and-style.md`)。
-- **"我的声音"复刻音色 `S_gReUP2I72`**:这是 2.0 时代训练的(`get_voice` 查到 status 2 = Success,**未激活**),**在 3.0 上能否用尚未验证**,且官方说明**首次合成会激活自定义音色并收取音色槽位费**。用它之前**先跟用户确认**;报错的话,在豆包语音控制台用 3.0 的声音复刻重新训练一个。复刻音色可加 `--similarity-boost` 提高相似度。
+- **"我的声音"复刻音色 `S_gReUP2I72`**:2.0 时代训练的复刻音色,**2026-12-03 实测在 3.0 上可用**(基础合成、情感标签、表达指令、`--similarity-boost`、说英文都能用)。用户说"用我的声音/本人音色"时直接用它,想更像本人可加 `--similarity-boost`:
+  ```bash
+  seedaudio-cli synthesize -p "用我的声音念这句" --voice S_gReUP2I72 --language zh --out mine.mp3
+  ```
+  它**不能用于 `create`**(方舟上查不到,报 404);`create` 里要用本人声音就传录音 `--ref audio:./录音.wav`。其他复刻音色首次在 3.0 合成时,官方说明会激活并收取音色槽位费,用前先跟用户确认。
 
 ## 1.5 参数选型(CLI flag)
 
@@ -171,7 +175,7 @@ seedaudio-cli --jq '.audio_path' synthesize -p "..." --voice multi_female_tuanzi
 - 别把数字/符号/英文缩写原样丢给 TTS → 先按 Part 2.3 规范化成"读法"。
 - 别用 2.0 音色 id → 3.0 只认 `*_v3_*` 音色。
 - 别自造情感标签(`[开心到飞起]` 无效)、别用中文括号 `【】`;SSML 模式里别写标签。
-- 别在用户不知情时用复刻音色 `S_gReUP2I72`(可能激活并收费,且 3.0 可用性未验证)。
+- 别在 `create` 里用 `voice:S_gReUP2I72`(方舟不认,404)→ 用 `--ref audio:` 传录音。
 - 一段 `dialogue` 里同一角色别换音色(否则像"换了人")。
 - 别手拼 curl → 走 CLI,envelope/退出码才统一。
 - 别做 ASR(本 CLI 只合成);别把 key 写进命令行参数、shell history 或对话。

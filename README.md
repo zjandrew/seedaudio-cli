@@ -141,8 +141,10 @@ with `--from-json base.json`; it is deep-merged with the flags, and flags win.
 | `create`: seed-audio-1.0 with the speech key | Seed Audio 1.5 on Ark, needs `ark_api_key` |
 | `create` URL valid 2 h, ≤120 s output | URL valid 24 h, ≤6 min output; prompt must include the spoken words |
 
-TTS 2.0 voice clones (`S_…`) are not guaranteed to work on 3.0. Their first 3.0 synthesis may
-activate them and charge a voice-slot fee. They are not visible to Seed Audio 1.5 on Ark.
+TTS 2.0 voice clones (`S_…`) keep working on 3.0: one was tested with plain text, inline tags,
+`--similarity-boost` and English. Per the docs, a clone's first 3.0 synthesis may activate it and
+charge a voice-slot fee. Clones are not visible to Seed Audio 1.5 on Ark, so `create` needs a
+recording via `--ref audio:` instead.
 
 ## SKILL
 

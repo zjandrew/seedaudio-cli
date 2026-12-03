@@ -70,6 +70,6 @@
     {"id": "multi_female_rachel_p1_v3_uranus_bigtts", "name": "Rachel 3.0", "gender": "female", "language": "en", "accent": "英语（美式口音）", "tags": ["趣味口音"]},
     {"id": "multi_male_michael-mouse_v3_uranus_bigtts", "name": "Chip 3.0", "gender": "male", "language": "en", "accent": "英语（美式口音）", "tags": ["趣味口音"]},
     {"id": "multi_male_joker_v3_uranus_bigtts", "name": "Joker 3.0", "gender": "male", "language": "en", "accent": "英语（美式口音）", "tags": ["趣味口音"]},
-    {"id": "S_gReUP2I72", "name": "我的音色(本人复刻)", "gender": "", "language": "zh", "accent": "中文", "tags": ["复刻", "本人声音", "待验证"], "status": "pending_verification", "note": "2.0 时代的复刻音色(get_voice: status=2 Success,未激活)。在 Seed TTS 3.0 上可用性未验证;首次合成会激活自定义音色并可能收取音色槽位费。Seed Audio 1.5 (create) 不可用(speaker:// 报 404)。"}
+    {"id": "S_gReUP2I72", "name": "我的音色(本人复刻)", "gender": "", "language": "zh", "accent": "中文", "tags": ["复刻", "本人声音"], "status": "verified", "note": "2.0 时代训练的复刻音色。2026-12-03 实测可用于 Seed TTS 3.0(synthesize / dialogue):基础合成、情感标签、--similarity-boost、英文都正常。Seed Audio 1.5 (create) 不可用(speaker:// 报 404),create 里要用本人声音请传录音 --ref audio:。"}
   ]
 }
